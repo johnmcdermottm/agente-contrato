@@ -1,0 +1,24 @@
+{
+  "name": "barcelona-clm",
+  "version": "1.0.0",
+  "description": "Repositorio contractual local de Barcelona Sporting Club",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "start": "node server.mjs"
+  },
+  "type": "module",
+  "dependencies": {
+    "fflate": "^0.8.3",
+    "lucide-react": "^1.85.0",
+    "pdfjs-dist": "^6.5.438",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "vite": "^8.4.0"
+  },
+  "private": true,
+  "engines": {
+    "node": "^22.13.0 || >=24.0.0"
+  }
+}
