@@ -127,10 +127,15 @@ async function makeWord(form, body) {
   return new File([archive], filename + '.docx', { type: wordMime })
 }
 
-function DraftEditor({ contract, initialCategory, onClose, onSave }) {
+function DraftEditor({ contract, initialCategory, onClose, onSave, onDelete }) {
   const dialog = React.useRef(null)
   const [form, setForm] = useState(() => contract ?? { title: '', category: initialCategory || '', party: '', start: '', end: '', status: 'Borrador', notes: '' })
   const [body, setBody] = useState(contract?.draftBody ?? '')
+  const [instructions, setInstructions] = useState('')
+  const [accessCode, setAccessCode] = useState('')
+  const [aiEnabled, setAiEnabled] = useState(null)
+  const [consent, setConsent] = useState(false)
+  useEffect(() => { let live = true; fetch('/api/draft/status', {cache:'no-store'}).then(r => r.json()).then(data => { if(live) setAiEnabled(data.enabled === true) }).catch(() => { if(live) setAiEnabled(false) }); return () => {live=false} }, [])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   useEffect(() => { dialog.current.showModal() }, [])
@@ -170,13 +175,38 @@ function DraftEditor({ contract, initialCategory, onClose, onSave }) {
       setError(save ? 'No se pudo generar o guardar el Word. Revisa el almacenamiento del navegador e inténtalo de nuevo.' : 'No se pudo generar el Word. Inténtalo de nuevo.')
     } finally { setBusy(false) }
   }
+  async function generateAI() {
+    if (busy) return
+    if (!form.title.trim() || !form.category || !instructions.trim()) return setError('Indica el título, categoría y las condiciones del documento.')
+    if (!consent || !accessCode) return setError('Autoriza el envío de los datos e introduce tu código de acceso.')
+    if (body.trim() && !window.confirm('Se reemplazará el borrador actual. ¿Continuar?')) return
+    setBusy(true)
+    setError('')
+    try {
+      const response = await fetch('/api/draft', {
+        method: 'POST',
+        headers: {'Content-Type':'application/json','X-Mesa-Access-Code':accessCode},
+        body: JSON.stringify({title:form.title,category:form.category,party:form.party,start:form.start,end:form.end,instructions})
+      })
+      const data = await response.json()
+      if (!response.ok || typeof data.draft !== 'string') throw new Error(data.error || 'No se pudo redactar el documento.')
+      setBody(data.draft)
+      setForm(old => ({ ...old, status:'Borrador' }))
+    } catch (err) { setError(err.message || 'No se pudo conectar con la IA.') }
+    finally { setBusy(false) }
+  }
+  async function deleteDraft() {
+    if (!contract || !window.confirm('¿Eliminar este documento del repositorio local?')) return
+    setBusy(true)
+    try { await onDelete(contract.id) } catch { setError('No se pudo eliminar el documento.'); setBusy(false) }
+  }
   function insertTemplate() {
     const sections = draftSections[form.category]
     if (!sections || body.trim()) return
     setBody(sections.map((section, i) => (i + 1) + '. ' + section.toUpperCase() + '\n[Completar]\n').join('\n') + '\nFIRMAS\n[Completar]')
   }
   return <dialog ref={dialog} onCancel={event => { event.preventDefault(); if (!busy) onClose() }} aria-labelledby="draft-title" style={{width:'min(790px, calc(100% - 24px))'}}>
-    <header className="dialog-header"><div><h2 id="draft-title">{contract ? 'Editar documento' : 'Crear documento Word'}</h2><p>Redacta un borrador desde cero o utiliza una estructura por categoría.</p></div><button type="button" className="icon-button" aria-label="Cerrar" onClick={onClose} disabled={busy}><X size={21}/></button></header>
+    <header className="dialog-header"><div><h2 id="draft-title">{contract ? 'Editar documento' : 'Crear documento Word'}</h2><p>Describe el documento y la IA redactará sus cláusulas completas.</p></div><button type="button" className="icon-button" aria-label="Cerrar" onClick={onClose} disabled={busy}><X size={21}/></button></header>
     <form onSubmit={event => { event.preventDefault(); generate(true) }}>
       <div className="dialog-body">
         <fieldset disabled={busy}>
@@ -187,14 +217,22 @@ function DraftEditor({ contract, initialCategory, onClose, onSave }) {
           </div>
           <label>Contraparte<input name="party" value={form.party} onChange={update} maxLength={160}/></label>
           <div className="field-grid"><label>Fecha de inicio<input type="date" name="start" value={form.start} onChange={update}/></label><label>Fecha de vencimiento<input type="date" name="end" value={form.end} min={form.start || undefined} onChange={update}/></label></div>
+          <div style={{display:'flex',flexDirection:'column',gap:9,padding:12,border:'1px solid var(--border)',borderRadius:8,background:'#fffbee'}}>
+            <strong>Asistente de redacción jurídica</strong>
+            <label>¿Qué documento necesitas?<textarea value={instructions} onChange={event => setInstructions(event.target.value)} rows={5} maxLength={12000} placeholder="Ej.: contrato de auspicio por 12 meses, USD 30.000 pagaderos en tres cuotas, publicidad en camiseta y redes sociales. Indica las condiciones que deben constar."/></label>
+            {aiEnabled === false && <p className="suggestion">La IA necesita activación en Railway. La descarga y edición manual siguen disponibles.</p>}
+            <label>Código privado de acceso<input type="password" value={accessCode} onChange={event => setAccessCode(event.target.value)} autoComplete="off" maxLength={256}/></label>
+            <label style={{display:'flex',flexDirection:'row',alignItems:'flex-start',fontWeight:400}}><input type="checkbox" checked={consent} onChange={event => setConsent(event.target.checked)} style={{width:18,minHeight:18,flexShrink:0}}/> Autorizo enviar al proveedor de IA únicamente el título, categoría, contraparte, fechas e instrucciones. Evitaré datos confidenciales o personales sin autorización.</label>
+            <button type="button" className="button primary" onClick={generateAI} disabled={busy || aiEnabled !== true || !consent}>{busy ? 'Procesando…' : 'Redactar documento con IA'}</button>
+          </div>
           <button type="button" className="button secondary" onClick={insertTemplate} disabled={!form.category || !!body.trim()}>Insertar estructura de {form.category || 'contrato'}</button>
           <label>Contenido del documento<textarea value={body} onChange={event => setBody(event.target.value)} rows={12} maxLength={100000} required placeholder="Escribe o pega aquí el contenido del documento. Completa las cláusulas antes de usarlo."/></label>
           <label>Notas internas (no se incluyen en Word)<textarea name="notes" value={form.notes} onChange={update} rows={2} maxLength={6000}/></label>
-          <p style={{fontSize:'.85rem', color:'var(--muted)'}}>Las estructuras son orientativas, no contienen cláusulas verificadas. Revisa el texto y elimina los campos pendientes antes de firmar. El archivo se genera localmente.</p>
+          <p style={{fontSize:'.85rem', color:'var(--muted)'}}>Todo texto generado es un borrador. Verifica los datos, las cláusulas y la normativa vigente antes de firmar. El archivo Word se genera localmente.</p>
         </fieldset>
         {error && <p className="error" role="alert">{error}</p>}
       </div>
-      <footer className="dialog-footer"><div className="dialog-actions">
+      <footer className="dialog-footer">{contract && <button type="button" className="text-button danger" onClick={deleteDraft} disabled={busy}>Eliminar</button>}<div className="dialog-actions">
         <button type="button" className="button secondary" onClick={onClose} disabled={busy}>Cancelar</button>
         <button type="button" className="button secondary" onClick={() => generate(false)} disabled={busy}>Descargar Word</button>
         <button type="submit" className="button primary" disabled={busy}>{busy ? 'Generando…' : 'Guardar documento'}</button>
@@ -315,7 +353,7 @@ function App() {
       </>}
       {loaded && !demo && !records.length && !storageError && <button className="text-button example-link" onClick={() => { setDemo(true); navigate('board') }}>Explorar con contratos ficticios</button>}
     </main>
-    {editor && (editor.create ? <DraftEditor contract={editor.contract} initialCategory={module} onClose={() => setEditor(null)} onSave={commit} /> : <Editor contract={editor.contract} initialCategory={module} onClose={() => setEditor(null)} onSave={commit} onDelete={erase} />)}
+    {editor && (editor.create ? <DraftEditor contract={editor.contract} initialCategory={module} onClose={() => setEditor(null)} onSave={commit} onDelete={erase} /> : <Editor contract={editor.contract} initialCategory={module} onClose={() => setEditor(null)} onSave={commit} onDelete={erase} />)}
   </div>
 }
 
