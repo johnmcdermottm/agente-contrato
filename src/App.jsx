@@ -50,6 +50,7 @@ function ContractCard({ item, onOpen }) {
   const status = badgeLabel(item)
   return <button className="contract-card" onClick={() => onOpen(item)}>
     <span className="card-category"><Icon size={15} />{item.category}</span>
+    {item.id.startsWith('demo-') && <span className="status-pill slate" style={{alignSelf:'flex-start'}}>Ejemplo ficticio</span>}
     <strong>{item.title}</strong>
     <span className="counterparty">{item.party || item.code}</span>
     <span className="card-meta"><span className={'status-pill ' + statusClass[status]}>{status}</span>
@@ -83,7 +84,7 @@ function DeadlineList({ items, onOpen }) {
   return <div className="deadline-list">
     {deadlines.length ? deadlines.map(item => <button key={item.id} className="deadline" onClick={() => onOpen(item)}>
       <span className="date-tile"><CalendarDays size={20} />{formatDate(item.end)}</span>
-      <span className="deadline-contract"><strong>{item.title}</strong><small>{item.category}{item.party && ' · ' + item.party}</small></span>
+      <span className="deadline-contract"><strong>{item.title}</strong><small>{item.category}{item.party && ' · ' + item.party}{item.id.startsWith('demo-') && ' · Ejemplo ficticio'}</small></span>
       <span className="status-pill amber">{daysLeft(item.end) === 0 ? 'Vence hoy' : 'En ' + daysLeft(item.end) + ' días'}</span>
     </button>) : <div className="empty"><CalendarDays size={26} /><p>No hay vencimientos en los próximos 60 días.</p></div>}
   </div>
@@ -243,7 +244,7 @@ function DraftEditor({ contract, initialCategory, onClose, onSave, onDelete }) {
 
 function App() {
   const [records, setRecords] = useState([])
-  const [demo, setDemo] = useState(false)
+  const [demo, setDemo] = useState(true)
   const [loaded, setLoaded] = useState(false)
   const [storageError, setStorageError] = useState(false)
   const [view, setView] = useState('board')
@@ -258,22 +259,18 @@ function App() {
     listContracts().then(items => {
       if (!active) return
       setRecords(items)
-      if (!items.length) {
-        try { setDemo(localStorage.getItem('bsc-demo-hidden') !== 'yes') }
-        catch { setDemo(true) }
-      }
     }).catch(() => { if (active) setStorageError(true) }).finally(() => { if (active) setLoaded(true) })
     return () => { active = false }
   }, [])
 
-  const data = demo ? examples : records
+  const data = demo ? [...records, ...examples] : records
   const search = normalize(query)
   const results = data.filter(item => {
     const text = normalize([item.title, item.party, item.code, item.category].join(' '))
     return (!module || item.category === module) && (!search || text.includes(search))
       && (view !== 'files' || !status || effectiveStatus(item) === status)
   }).sort((a, b) => b.created - a.created)
-  const dueCount = data.filter(isDue).length
+  const dueCount = records.filter(isDue).length
   const openEditor = contract => { setNotice(''); setEditor({ contract, create: typeof contract?.draftBody === 'string' }) }
   const openDraft = () => { setNotice(''); setEditor({ create: true }) }
 
@@ -284,15 +281,9 @@ function App() {
     setQuery('')
   }
 
-  function hideDemo() {
-    try { localStorage.setItem('bsc-demo-hidden', 'yes') } catch { /* The current session still applies. */ }
-    setDemo(false)
-  }
-
   async function commit(item) {
     await saveContract(item)
     setRecords(previous => [...previous.filter(row => row.id !== item.id), item])
-    hideDemo()
     navigate('files', item.category)
     setEditor(null)
     setNotice('Contrato guardado en ' + item.category + '.')
@@ -325,7 +316,7 @@ function App() {
         </div>
         <div style={{display: 'flex', flexWrap: 'wrap', gap: 8}}><button className="button secondary" onClick={() => openEditor()} disabled={!loaded || storageError}><Plus size={20} /> Subir contrato</button><button className="button primary" onClick={openDraft} disabled={!loaded || storageError}><FileText size={20} /> Crear documento</button></div>
       </section>
-      {demo && <div className="message demo"><span>Estás viendo contratos ficticios.</span><button className="text-button" onClick={hideDemo}>Abrir mi repositorio</button></div>}
+      <div className="message demo"><span>{demo ? 'Los contratos de ejemplo aparecen junto a tu repositorio y están identificados como ficticios.' : 'Estás viendo únicamente tus contratos reales.'}</span><button className="text-button" onClick={() => setDemo(value => !value)}>{demo ? 'Ocultar ejemplos' : 'Mostrar ejemplos'}</button></div>
       {notice && <div className="message success" role="status">{notice}<button className="icon-button" aria-label="Cerrar aviso" onClick={() => setNotice('')}><X size={18} /></button></div>}
       {storageError && <p className="error" role="alert">El almacenamiento local no está disponible.</p>}
 
@@ -351,7 +342,6 @@ function App() {
           {results.map(item => <ContractCard key={item.id} item={item} onOpen={openEditor} />)}
         </div> : <div className="empty"><FileText size={28} /><p>{query || status ? 'No encontramos contratos con esos filtros.' : 'Este módulo aún no tiene contratos.'}</p></div>)}
       </>}
-      {loaded && !demo && !records.length && !storageError && <button className="text-button example-link" onClick={() => { setDemo(true); navigate('board') }}>Explorar con contratos ficticios</button>}
     </main>
     {editor && (editor.create ? <DraftEditor contract={editor.contract} initialCategory={module} onClose={() => setEditor(null)} onSave={commit} onDelete={erase} /> : <Editor contract={editor.contract} initialCategory={module} onClose={() => setEditor(null)} onSave={commit} onDelete={erase} />)}
   </div>
